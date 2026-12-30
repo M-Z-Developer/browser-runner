@@ -35,12 +35,14 @@ try {
   let videoUrl = '';
   if (await link.count()) {
     await link.click();
-    await page.waitForTimeout(9000);
-    videoTitle = await page.title();
-    videoUrl = page.url();
-    await page.keyboard.press('k').catch(() => {});
-    await page.waitForTimeout(4000);
+  } else {
+    await page.goto('https://www.youtube.com/watch?v=jNQXAC9IVRw', { waitUntil: 'domcontentloaded', timeout: 60000 });
   }
+  await page.waitForTimeout(9000);
+  videoTitle = await page.title();
+  videoUrl = page.url();
+  await page.keyboard.press('k').catch(() => {});
+  await page.waitForTimeout(5000);
   await page.screenshot({ path: 'screenshots/youtube-video.png' });
   console.log(JSON.stringify({ home_title: homeTitle, video_title: videoTitle, video_url: videoUrl }));
 } finally {
