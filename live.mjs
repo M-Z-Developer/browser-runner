@@ -24,7 +24,7 @@ function encrypt(value) {
 const url = process.env.TARGET_URL || 'https://example.com';
 const minutes = Number(process.env.LIVE_MINUTES || '10');
 const saved = fs.existsSync(stateFile) ? decrypt(stateFile) : null;
-const browser = await chromium.launch({ headless: false, args: ['--no-sandbox', '--start-maximized'] });
+const browser = await chromium.launch({ channel: 'chrome', headless: false, args: ['--no-sandbox', '--start-maximized'] });
 const context = await browser.newContext(saved ? { storageState: saved, viewport: null } : { viewport: null });
 const page = await context.newPage();
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
