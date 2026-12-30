@@ -1,0 +1,130 @@
+name: live-state
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'URL to open'
+        required: false
+        default: 'https://mail.google.com'
+      minutes:
+        description: 'Max session minutes (1-25)'
+        required: false
+        default: '15'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: browser-state
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb x11vnc novnc websockify fluxbox wget openssl
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/chrome.deb
+          sudo apt-get install -y -qq /tmp/chrome.deb
+      - name: Run browser with external encrypted state and Done button
+        env:
+          TARGET_URL: ${{ inputs.url }}
+          LIVE_MINUTES: ${{ inputs.minutes }}
+          SESSION_KEY: ${{ secrets.SESSION_KEY }}
+        run: |
+          Xvfb :99 -screen 0 1440x900x24 > /tmp/xvfb.log 2>&1 &
+          sleep 1
+          export DISPLAY=:99
+          fluxbox > /tmp/fluxbox.log 2>&1 &
+          x11vnc -display :99 -forever -shared -nopw -rfbport 5900 > /tmp/x11vnc.log 2>&1 &
+          websockify --web=/usr/share/novnc 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
+
+          git fetch origin state --depth=1 2>/dev/null || true
+          if git show origin/state:profile.enc > /tmp/profile.enc 2>/dev/null; then
+            echo 'RESTORING_PROFILE'
+            openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in /tmp/profile.enc -out /tmp/profile.tgz
+            mkdir -p /tmp/chrome-profile
+            tar -xzf /tmp/profile.tgz -C /tmp/chrome-profile 2>/dev/null || true
+          else
+            echo 'NO_SAVED_PROFILE_YET'
+          fi
+
+          npx -y localtunnel --port 6080 > /tmp/lt.log 2>&1 &
+          LT_PID=$!
+          VNC_URL=""
+          for i in $(seq 1 40); do
+            VNC_URL=$(grep -oE 'https://[A-Za-z0-9.-]+\.loca\.lt' /tmp/lt.log | head -1 || true)
+            [ -n "$VNC_URL" ] && break
+            sleep 1
+          done
+          echo "VNC_URL=$VNC_URL"
+          [ -z "$VNC_URL" ] && { tail -n 20 /tmp/lt.log; exit 1; }
+
+          npx -y tunnelmole 6090 > /tmp/tm.log 2>&1 &
+          TM_PID=$!
+          CTRL_URL=""
+          for i in $(seq 1 40); do
+            CTRL_URL=$(grep -oE 'https://[A-Za-z0-9.-]+\.tunnelmole\.net' /tmp/tm.log | head -1 || true)
+            [ -n "$CTRL_URL" ] && break
+            sleep 1
+          done
+          echo "CTRL_URL=$CTRL_URL"
+          [ -z "$CTRL_URL" ] && { tail -n 20 /tmp/tm.log; exit 1; }
+
+          VNC_URL="$VNC_URL" node control.mjs > /tmp/control.log 2>&1 &
+          CTRL_PID=$!
+          sleep 1
+          printf '%s\n' "$CTRL_URL" > live-url.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add live-url.txt
+          git commit -m "Live view URL (state browser)" || true
+          git push
+
+          mkdir -p /tmp/chrome-profile
+          google-chrome --no-sandbox --disable-blink-features=AutomationControlled --disable-features=AutomationControlled --no-first-run --no-default-browser-check --password-store=basic --user-data-dir=/tmp/chrome-profile --remote-debugging-port=9222 --window-size=1440,900 "$TARGET_URL" > /tmp/chrome.log 2>&1 &
+          CHROME_PID=$!
+          sleep 5
+          curl -s http://127.0.0.1:9222/json/version > /tmp/cdp.json || true
+          echo 'CHROME_CDP:'; head -c 200 /tmp/cdp.json; echo
+
+          LIMIT=$((LIVE_MINUTES * 60))
+          START=$(date +%s)
+          while [ ! -f /tmp/done ]; do
+            NOW=$(date +%s)
+            [ $((NOW - START)) -ge $LIMIT ] && { echo 'TIMEOUT_SAVE'; break; }
+            sleep 2
+          done
+          [ -f /tmp/done ] && echo 'DONE_BUTTON_SAVE'
+          kill $CHROME_PID 2>/dev/null || true
+          sleep 2
+
+          tar -czf /tmp/profile.tgz --exclude='Cache' --exclude='Code Cache' --exclude='GPUCache' --exclude='ShaderCache' --exclude='GrShaderCache' --exclude='Crashpad' -C /tmp/chrome-profile . 2>/dev/null || true
+          if [ -s /tmp/profile.tgz ]; then
+            openssl enc -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in /tmp/profile.tgz -out /tmp/profile.enc
+            echo "PROFILE_SAVED size=$(stat -c%s /tmp/profile.enc)"
+          else
+            echo 'PROFILE_EMPTY'
+          fi
+
+          kill $CTRL_PID $LT_PID $TM_PID 2>/dev/null || true
+          git rm -f live-url.txt || true
+          git commit -m "Remove live view URL" || true
+          git push
+
+          if [ -s /tmp/profile.enc ]; then
+            git checkout --orphan state-update
+            git rm -rf . >/dev/null 2>&1 || true
+            cp /tmp/profile.enc ./profile.enc
+            git add profile.enc
+            git commit -m "Encrypted browser state"
+            git push --force origin HEAD:state
+            echo 'STATE_PUSHED'
+          fi
