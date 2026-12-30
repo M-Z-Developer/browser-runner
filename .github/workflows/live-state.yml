@@ -67,6 +67,11 @@ jobs:
           echo "VNC_URL=$VNC_URL"
           [ -z "$VNC_URL" ] && { tail -n 20 /tmp/lt.log; exit 1; }
 
+          VNC_URL="$VNC_URL" node control.mjs > /tmp/control.log 2>&1 &
+          CTRL_PID=$!
+          sleep 1
+          cat /tmp/control.log || true
+
           npx -y tunnelmole 6090 > /tmp/tm.log 2>&1 &
           TM_PID=$!
           CTRL_URL=""
@@ -78,9 +83,6 @@ jobs:
           echo "CTRL_URL=$CTRL_URL"
           [ -z "$CTRL_URL" ] && { tail -n 20 /tmp/tm.log; exit 1; }
 
-          VNC_URL="$VNC_URL" node control.mjs > /tmp/control.log 2>&1 &
-          CTRL_PID=$!
-          sleep 1
           printf '%s\n' "$CTRL_URL" > live-url.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
