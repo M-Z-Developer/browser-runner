@@ -55,10 +55,13 @@ jobs:
 
           URL=""
           SERVICE=""
-          for svc in localhost.run cloudflared serveo; do
+          for svc in pinggy localhost.run serveo cloudflared; do
             echo "--- trying tunnel: $svc ---"
             : > /tmp/tun.log
-            if [ "$svc" = "cloudflared" ]; then
+            if [ "$svc" = "pinggy" ]; then
+              ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -T -R0:localhost:6080 a.pinggy.io > /tmp/tun.log 2>&1 &
+              TUN_PID=$!
+            elif [ "$svc" = "cloudflared" ]; then
               cloudflared tunnel --url http://127.0.0.1:6080 --no-autoupdate --protocol http2 > /tmp/tun.log 2>&1 &
               TUN_PID=$!
             elif [ "$svc" = "localhost.run" ]; then
