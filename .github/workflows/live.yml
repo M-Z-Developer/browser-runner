@@ -33,7 +33,7 @@ jobs:
       - name: Install desktop and tunnel tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb x11vnc novnc websockify fluxbox
+          sudo apt-get install -y xvfb x11vnc novnc websockify fluxbox openssh-client
           sudo curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
           sudo chmod +x /usr/local/bin/cloudflared
       - name: Run live browser
@@ -48,13 +48,51 @@ jobs:
           fluxbox > /tmp/fluxbox.log 2>&1 &
           x11vnc -display :99 -forever -shared -nopw -rfbport 5900 > /tmp/x11vnc.log 2>&1 &
           websockify --web=/usr/share/novnc 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
-          cloudflared tunnel --url http://127.0.0.1:6080 --no-autoupdate --protocol http2 > /tmp/cloudflared.log 2>&1 &
+
+          TUN_PID=""
+          cleanup_tunnel() { if [ -n "$TUN_PID" ]; then kill "$TUN_PID" 2>/dev/null || true; wait "$TUN_PID" 2>/dev/null || true; fi; TUN_PID=""; }
+          trap cleanup_tunnel EXIT
+
           URL=""
-          for i in $(seq 1 40); do
-            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)
-            [ -n "$URL" ] && break
-            sleep 1
+          SERVICE=""
+          for svc in cloudflared localhost.run serveo; do
+            echo "--- trying tunnel: $svc ---"
+            : > /tmp/tun.log
+            if [ "$svc" = "cloudflared" ]; then
+              cloudflared tunnel --url http://127.0.0.1:6080 --no-autoupdate --protocol http2 > /tmp/tun.log 2>&1 &
+              TUN_PID=$!
+            elif [ "$svc" = "localhost.run" ]; then
+              ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -N -R 80:localhost:6080 nokey@localhost.run > /tmp/tun.log 2>&1 &
+              TUN_PID=$!
+            else
+              ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -N -R 80:localhost:6080 serveo.net > /tmp/tun.log 2>&1 &
+              TUN_PID=$!
+            fi
+            CAND=""
+            for i in $(seq 1 35); do
+              CAND=$(grep -oE 'https://[A-Za-z0-9.-]+\.(trycloudflare\.com|lhr\.life|serveo\.net|pinggy\.link)' /tmp/tun.log | head -1 || true)
+              [ -n "$CAND" ] && break
+              sleep 1
+            done
+            echo "tunnel_url[$svc]=$CAND"
+            if [ -n "$CAND" ]; then
+              HTTP=000
+              for i in $(seq 1 20); do
+                HTTP=$(curl -s -o /tmp/novnc.html -w '%{http_code}' --max-time 5 "${CAND}/vnc.html" || true)
+                [ "$HTTP" = "200" ] && break
+                sleep 1
+              done
+              echo "tunnel_http[$svc]=$HTTP"
+              if [ "$HTTP" = "200" ] && grep -qi 'noVNC' /tmp/novnc.html; then
+                URL="$CAND"; SERVICE="$svc"; break
+              fi
+            fi
+            echo "--- tunnel $svc did not answer; log tail ---"
+            tail -n 8 /tmp/tun.log || true
+            cleanup_tunnel
           done
+          if [ -z "$URL" ]; then echo 'ALL_TUNNELS_FAILED'; exit 1; fi
+          echo "TUNNEL_SERVICE=$SERVICE"
           echo "LIVE_URL=$URL"
           echo "LIVE_VIEW=${URL}/vnc.html?autoconnect=true&resize=scale"
           printf '%s\n' "${URL}/vnc.html?autoconnect=true&resize=scale" > live-url.txt
@@ -63,15 +101,8 @@ jobs:
           git add live-url.txt
           git commit -m "Live view URL"
           git push
-          HTTP=000
-          for i in $(seq 1 15); do
-            HTTP=$(curl -s -o /tmp/novnc.html -w '%{http_code}' --max-time 5 "${URL}/vnc.html" || true)
-            [ "$HTTP" = "200" ] && break
-            sleep 1
-          done
-          echo "TUNNEL_HTTP=$HTTP"
-          if [ -f /tmp/novnc.html ] && grep -qi 'noVNC' /tmp/novnc.html; then echo 'NOVNC_PAGE_OK'; else echo 'NOVNC_PAGE_CHECK_FAILED'; fi
           node live.mjs
+          cleanup_tunnel
           git rm -f live-url.txt
           git commit -m "Remove live view URL"
           git push
