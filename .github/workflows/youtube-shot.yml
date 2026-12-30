@@ -1,0 +1,27 @@
+name: youtube-shot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - run: node youtube.mjs
+        env:
+          SESSION_KEY: ${{ secrets.SESSION_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-shots
+          path: screenshots/*.png
+          retention-days: 1
