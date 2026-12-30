@@ -1,0 +1,43 @@
+name: tunnel-bench2
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq novnc websockify openssh-client
+          sudo curl --max-time 30 -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
+          sudo chmod +x /usr/local/bin/cloudflared
+      - run: |
+          websockify --web=/usr/share/novnc 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
+          sleep 1
+          npx -y tunnelmole 6080 > /tmp/tunnelmole.log 2>&1 &
+          npx -y localtunnel --port 6080 > /tmp/localtunnel.log 2>&1 &
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -T -R 80:localhost:6080 nokey@localhost.run > /tmp/localhostrun.log 2>&1 &
+          ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -T -R0:localhost:6080 a.pinggy.io > /tmp/pinggy.log 2>&1 &
+          cloudflared tunnel --url http://127.0.0.1:6080 --no-autoupdate --protocol http2 > /tmp/cloudflared.log 2>&1 &
+          sleep 25
+          TM=$(grep -oE 'https://[A-Za-z0-9.-]+\.tunnelmole\.net' /tmp/tunnelmole.log | head -1 || true)
+          LT=$(grep -oE 'https://[A-Za-z0-9.-]+\.loca\.lt' /tmp/localtunnel.log | head -1 || true)
+          LR=$(grep -oE 'https://[A-Za-z0-9.-]+\.(localhost\.run|lhr\.life)' /tmp/localhostrun.log | grep -v 'admin\.localhost\.run' | head -1 || true)
+          PG=$(grep -oE 'https://[A-Za-z0-9.-]+\.pinggy\.link' /tmp/pinggy.log | head -1 || true)
+          CF=$(grep -oE 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)
+          echo "TM=$TM"; echo "LT=$LT"; echo "LR=$LR"; echo "PG=$PG"; echo "CF=$CF"
+          for item in "tunnelmole=$TM" "localtunnel=$LT" "localhost.run=$LR" "pinggy=$PG" "cloudflared=$CF"; do
+            name=${item%%=*}; url=${item#*=}
+            if [ -z "$url" ]; then echo "RESULT $name NO_URL"; continue; fi
+            OUT=$(curl -sS -o /tmp/out-$name.html -w '%{http_code} %{time_total}' --max-time 8 "$url/vnc.html" 2>/dev/null || echo '000 0')
+            code=$(echo $OUT | cut -d' ' -f1); time=$(echo $OUT | cut -d' ' -f2)
+            if grep -qi 'noVNC' /tmp/out-$name.html 2>/dev/null; then body=noVNC; else body=other; fi
+            echo "RESULT $name $url http=$code time=${time}s body=$body"
+          done
+          echo '--- logs ---'
+          for f in tunnelmole localtunnel localhostrun pinggy cloudflared; do echo "[$f]"; tail -n 6 /tmp/$f.log; done
