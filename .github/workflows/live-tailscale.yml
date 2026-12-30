@@ -55,16 +55,7 @@ jobs:
           echo "TS_IP=$TSIP"
           echo '--- tailscale status ---'
           tailscale status | head -10
-          echo '--- try funnel ---'
-          tailscale funnel --bg 6080 > /tmp/funnel.log 2>&1 || true
-          cat /tmp/funnel.log || true
-          FUNNEL_URL=$(tailscale funnel status 2>/dev/null | grep -oE 'https://[a-z0-9.-]+\.ts\.net' | head -1 || true)
-          echo "FUNNEL_URL=$FUNNEL_URL"
-          if [ -n "$FUNNEL_URL" ]; then
-            URL="$FUNNEL_URL"
-          else
-            URL="http://$TSIP:6080"
-          fi
+          URL="http://$TSIP:6080"
           echo "LIVE_URL=$URL"
           echo "LIVE_VIEW=${URL}/vnc.html?autoconnect=true&resize=scale"
           printf '%s\n' "${URL}/vnc.html?autoconnect=true&resize=scale" > live-url.txt
