@@ -1,0 +1,90 @@
+name: live-tailscale
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'URL to open'
+        required: false
+        default: 'https://example.com'
+      minutes:
+        description: 'Session length in minutes (1-25)'
+        required: false
+        default: '10'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: browser-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - name: Install desktop tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb x11vnc novnc websockify fluxbox
+      - name: Join Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          version: latest
+      - name: Run live browser over Tailscale
+        env:
+          TARGET_URL: ${{ inputs.url }}
+          LIVE_MINUTES: ${{ inputs.minutes }}
+          SESSION_KEY: ${{ secrets.SESSION_KEY }}
+        run: |
+          Xvfb :99 -screen 0 1440x900x24 > /tmp/xvfb.log 2>&1 &
+          sleep 1
+          export DISPLAY=:99
+          fluxbox > /tmp/fluxbox.log 2>&1 &
+          x11vnc -display :99 -forever -shared -nopw -rfbport 5900 > /tmp/x11vnc.log 2>&1 &
+          websockify --web=/usr/share/novnc 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
+          TSIP=$(tailscale ip -4 | head -1)
+          echo "TS_IP=$TSIP"
+          echo '--- tailscale status ---'
+          tailscale status | head -10
+          echo '--- try funnel ---'
+          tailscale funnel --bg 6080 > /tmp/funnel.log 2>&1 || true
+          cat /tmp/funnel.log || true
+          FUNNEL_URL=$(tailscale funnel status 2>/dev/null | grep -oE 'https://[a-z0-9.-]+\.ts\.net' | head -1 || true)
+          echo "FUNNEL_URL=$FUNNEL_URL"
+          if [ -n "$FUNNEL_URL" ]; then
+            URL="$FUNNEL_URL"
+          else
+            URL="http://$TSIP:6080"
+          fi
+          echo "LIVE_URL=$URL"
+          echo "LIVE_VIEW=${URL}/vnc.html?autoconnect=true&resize=scale"
+          printf '%s\n' "${URL}/vnc.html?autoconnect=true&resize=scale" > live-url.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add live-url.txt
+          git commit -m "Tailscale live view URL"
+          git push
+          node live.mjs
+          git rm -f live-url.txt
+          git commit -m "Remove live view URL"
+          git push
+      - name: Save encrypted session state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.enc
+          if git diff --cached --quiet; then
+            echo "No session change"
+          else
+            git commit -m "Update encrypted browser session (live)"
+            git push
+          fi
