@@ -31,7 +31,7 @@ jobs:
       - run: npm install
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb x11vnc novnc websockify fluxbox wget
+          sudo apt-get install -y -qq xvfb x11vnc novnc websockify fluxbox wget openssl
           wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/chrome.deb
           sudo apt-get install -y -qq /tmp/chrome.deb
       - name: Run standalone Chrome live view
@@ -62,16 +62,27 @@ jobs:
           git add live-url.txt
           git commit -m "Live view URL (standalone Chrome)" || true
           git push
-          google-chrome --no-sandbox --disable-blink-features=AutomationControlled --disable-features=AutomationControlled --no-first-run --no-default-browser-check --user-data-dir=/tmp/chrome-profile --remote-debugging-port=9222 --window-size=1440,900 "$TARGET_URL" > /tmp/chrome.log 2>&1 &
+          mkdir -p /tmp/chrome-profile
+          if [ -f profile.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in profile.enc -out /tmp/profile.tgz
+            tar -xzf /tmp/profile.tgz -C /tmp/chrome-profile 2>/dev/null || true
+          fi
+          google-chrome --no-sandbox --disable-blink-features=AutomationControlled --disable-features=AutomationControlled --no-first-run --no-default-browser-check --password-store=basic --user-data-dir=/tmp/chrome-profile --remote-debugging-port=9222 --window-size=1440,900 "$TARGET_URL" > /tmp/chrome.log 2>&1 &
           CHROME_PID=$!
           node save-cdp.mjs
-          kill $CHROME_PID $TUN_PID 2>/dev/null || true
-          git rm -f live-url.txt
+          kill $CHROME_PID 2>/dev/null || true
+          sleep 2
+          tar -czf /tmp/profile.tgz -C /tmp/chrome-profile "Default/Cookies" "Default/Preferences" "Default/Secure Preferences" "Default/Local Storage" "Default/Session Storage" "Default/Login Data" "Default/Web Data" "Local State" 2>/dev/null || true
+          if [ -s /tmp/profile.tgz ]; then
+            openssl enc -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in /tmp/profile.tgz -out profile.enc
+          fi
+          kill $TUN_PID 2>/dev/null || true
+          git rm -f live-url.txt || true
           git commit -m "Remove live view URL" || true
           git push
       - name: Save encrypted session state
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state.enc
-          if git diff --cached --quiet; then echo "No session change"; else git commit -m "Update encrypted browser session (Chrome live)"; git push; fi
+          git add state.enc profile.enc
+          if git diff --cached --quiet; then echo "No session change"; else git commit -m "Update encrypted browser profile (Chrome live)"; git push; fi
