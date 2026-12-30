@@ -1,0 +1,48 @@
+name: browser
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'URL to open'
+        required: false
+        default: 'https://example.com'
+      expect_title:
+        description: 'Expected page title (optional)'
+        required: false
+        default: 'Example Domain'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: browser-runner
+  cancel-in-progress: false
+
+jobs:
+  browse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - run: node browser.mjs
+        env:
+          TARGET_URL: ${{ inputs.url }}
+          EXPECT_TITLE: ${{ inputs.expect_title }}
+          SESSION_KEY: ${{ secrets.SESSION_KEY }}
+      - name: Save encrypted session state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.enc
+          if git diff --cached --quiet; then
+            echo "No session change"
+          else
+            git commit -m "Update encrypted browser session"
+            git push
+          fi
