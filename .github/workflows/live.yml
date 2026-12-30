@@ -55,14 +55,14 @@ jobs:
 
           URL=""
           SERVICE=""
-          for svc in cloudflared localhost.run serveo; do
+          for svc in localhost.run cloudflared serveo; do
             echo "--- trying tunnel: $svc ---"
             : > /tmp/tun.log
             if [ "$svc" = "cloudflared" ]; then
               cloudflared tunnel --url http://127.0.0.1:6080 --no-autoupdate --protocol http2 > /tmp/tun.log 2>&1 &
               TUN_PID=$!
             elif [ "$svc" = "localhost.run" ]; then
-              ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -N -R 80:localhost:6080 nokey@localhost.run > /tmp/tun.log 2>&1 &
+              ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -T -R 80:localhost:6080 nokey@localhost.run > /tmp/tun.log 2>&1 &
               TUN_PID=$!
             else
               ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -N -R 80:localhost:6080 serveo.net > /tmp/tun.log 2>&1 &
@@ -70,7 +70,7 @@ jobs:
             fi
             CAND=""
             for i in $(seq 1 35); do
-              CAND=$(grep -oE 'https://[A-Za-z0-9.-]+\.(trycloudflare\.com|localhost\.run|lhr\.life|serveo\.net|pinggy\.link)' /tmp/tun.log | head -1 || true)
+              CAND=$(grep -oE 'https://[A-Za-z0-9.-]+\.(trycloudflare\.com|localhost\.run|lhr\.life|serveo\.net|pinggy\.link)' /tmp/tun.log | grep -v 'admin\.localhost\.run' | head -1 || true)
               [ -n "$CAND" ] && break
               sleep 1
             done
@@ -87,8 +87,8 @@ jobs:
                 URL="$CAND"; SERVICE="$svc"; break
               fi
             fi
-            echo "--- tunnel $svc did not answer; log tail ---"
-            tail -n 20 /tmp/tun.log || true
+            echo "--- tunnel $svc did not answer; log ---"
+            cat /tmp/tun.log || true
             cleanup_tunnel
           done
           if [ -z "$URL" ]; then echo 'ALL_TUNNELS_FAILED'; exit 1; fi
