@@ -48,7 +48,7 @@ jobs:
           fluxbox > /tmp/fluxbox.log 2>&1 &
           x11vnc -display :99 -forever -shared -nopw -rfbport 5900 > /tmp/x11vnc.log 2>&1 &
           websockify --web=/usr/share/novnc 6080 127.0.0.1:5900 > /tmp/websockify.log 2>&1 &
-          cloudflared tunnel --url http://127.0.0.1:6080 --no-autoupdate > /tmp/cloudflared.log 2>&1 &
+          cloudflared tunnel --url http://127.0.0.1:6080 --no-autoupdate --protocol http2 > /tmp/cloudflared.log 2>&1 &
           URL=""
           for i in $(seq 1 40); do
             URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)
@@ -65,7 +65,16 @@ jobs:
           done
           echo "TUNNEL_HTTP=$HTTP"
           if [ -f /tmp/novnc.html ] && grep -qi 'noVNC' /tmp/novnc.html; then echo 'NOVNC_PAGE_OK'; else echo 'NOVNC_PAGE_CHECK_FAILED'; fi
-          if [ "$HTTP" != "200" ]; then echo 'TUNNEL_CHECK_FAILED'; exit 1; fi
+          if [ "$HTTP" != "200" ]; then
+            echo 'TUNNEL_CHECK_FAILED'
+            echo '--- local web check ---'
+            curl -s -o /dev/null -w 'LOCAL_HTTP=%{http_code}\n' http://127.0.0.1:6080/vnc.html || true
+            echo '--- cloudflared log ---'
+            tail -n 30 /tmp/cloudflared.log || true
+            echo '--- websockify log ---'
+            tail -n 15 /tmp/websockify.log || true
+            exit 1
+          fi
           node live.mjs
       - name: Save encrypted session state
         run: |
