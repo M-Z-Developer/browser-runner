@@ -1,0 +1,1 @@
+http://100.120.73.70:6080/vnc.html?autoconnect=true&resize=scale
