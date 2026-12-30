@@ -1,1 +1,1 @@
-http://100.120.73.70:6080/vnc.html?autoconnect=true&resize=scale
+https://stale-nails-lick-9myq.loca.lt/vnc.html?autoconnect=true&resize=scale
