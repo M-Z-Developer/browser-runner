@@ -53,22 +53,27 @@ jobs:
 
           backup_home() {
             [ -z "$STATE_REPO_TOKEN" ] && return 0
-            echo 'BACKING_UP_HOME'
-            tar -czf /tmp/home.tgz --exclude='.cache' --exclude='.npm' --exclude='.config/google-chrome/Cache' --exclude='.local/share/Trash' -C /home/runner . 2>/dev/null || true
-            openssl enc -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in /tmp/home.tgz -out /tmp/home.tgz.enc
-            rm -rf /tmp/state-push && mkdir -p /tmp/state-push && cd /tmp/state-push
-            git init -q
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            cp /tmp/home.tgz.enc ./home.tgz.enc
-            git add home.tgz.enc
-            git commit -qm "Ubuntu home backup $(date -u +%FT%TZ)"
-            git branch -M main
-            git remote add origin "https://x-access-token:${STATE_REPO_TOKEN}@github.com/M-Z-Developer/browser-runner-state.git"
-            git push -q --force origin main
-            cd /home/runner/../.. 2>/dev/null || true
-            cd "$GITHUB_WORKSPACE"
-            echo "BACKUP_DONE size=$(stat -c%s /tmp/home.tgz.enc)"
+            exec 9>/tmp/backup.lock
+            flock -n 9 || { echo 'BACKUP_SKIPPED_RUNNING'; return 0; }
+            (
+              echo 'BACKING_UP_HOME'
+              tar -czf /tmp/home.tgz --exclude='.cache' --exclude='.npm' --exclude='.rustup' --exclude='.cargo' --exclude='.nvm' --exclude='.vscode-server' --exclude='.config/google-chrome/Cache' --exclude='.local/share/Trash' -C /home/runner . 2>/dev/null || true
+              openssl enc -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in /tmp/home.tgz -out /tmp/home.tgz.enc
+              TMP=$(mktemp -d)
+              cd "$TMP"
+              git init -q
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              cp /tmp/home.tgz.enc ./home.tgz.enc
+              git add home.tgz.enc
+              git commit -qm "Ubuntu home backup $(date -u +%FT%TZ)"
+              git branch -M main
+              git remote add origin "https://x-access-token:${STATE_REPO_TOKEN}@github.com/M-Z-Developer/browser-runner-state.git"
+              git push -q --force origin main
+              echo "BACKUP_DONE size=$(stat -c%s /tmp/home.tgz.enc)"
+              cd /
+              rm -rf "$TMP"
+            )
           }
 
           Xvfb :99 -screen 0 1440x900x24 > /tmp/xvfb.log 2>&1 &
