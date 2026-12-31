@@ -37,12 +37,12 @@ jobs:
           BACKUP_SECONDS: ${{ inputs.backup_seconds }}
         run: |
           set -e
-          STATE_DIR=/tmp/state-repo
+          mkdir -p /home/runner/Desktop /home/runner/Documents /home/runner/Downloads /home/runner/Pictures
           if [ -n "$STATE_REPO_TOKEN" ]; then
-            git clone --depth 1 "https://x-access-token:${STATE_REPO_TOKEN}@github.com/M-Z-Developer/browser-runner-state.git" "$STATE_DIR" || true
-            if [ -f "$STATE_DIR/home.tgz.enc" ]; then
+            git clone --depth 1 "https://x-access-token:${STATE_REPO_TOKEN}@github.com/M-Z-Developer/browser-runner-state.git" /tmp/state-repo || true
+            if [ -f /tmp/state-repo/home.tgz.enc ]; then
               echo 'RESTORING_HOME_BACKUP'
-              openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in "$STATE_DIR/home.tgz.enc" -out /tmp/home.tgz
+              openssl enc -d -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in /tmp/state-repo/home.tgz.enc -out /tmp/home.tgz
               tar -xzf /tmp/home.tgz -C /home/runner 2>/dev/null || true
             else
               echo 'NO_HOME_BACKUP_YET'
@@ -57,7 +57,8 @@ jobs:
             flock -n 9 || { echo 'BACKUP_SKIPPED_RUNNING'; return 0; }
             (
               echo 'BACKING_UP_HOME'
-              tar -czf /tmp/home.tgz --exclude='.cache' --exclude='.npm' --exclude='.rustup' --exclude='.cargo' --exclude='.nvm' --exclude='.vscode-server' --exclude='.config/google-chrome/Cache' --exclude='.local/share/Trash' -C /home/runner . 2>/dev/null || true
+              mkdir -p /home/runner/Desktop /home/runner/Documents /home/runner/Downloads /home/runner/Pictures
+              tar -czf /tmp/home.tgz -C /home/runner Desktop Documents Downloads Pictures .config 2>/dev/null || true
               openssl enc -aes-256-cbc -pbkdf2 -pass pass:"$SESSION_KEY" -in /tmp/home.tgz -out /tmp/home.tgz.enc
               TMP=$(mktemp -d)
               cd "$TMP"
