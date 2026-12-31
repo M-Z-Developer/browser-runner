@@ -1,0 +1,16 @@
+{
+  "id": "test-2026-12-31-001",
+  "type": "open-url",
+  "ok": true,
+  "started_at": "2026-12-31T16:53:06.089Z",
+  "restored_session": true,
+  "url": "https://example.com",
+  "final_url": "https://example.com/",
+  "status": 200,
+  "title": "Example Domain",
+  "expect_title": "Example Domain",
+  "title_match": true,
+  "cookies": 3,
+  "session_saved": true,
+  "finished_at": "2026-12-31T16:53:06.584Z"
+}
