@@ -1,0 +1,48 @@
+name: muse-task
+
+# Runs automatically when Muse pushes a new task (no browser needed).
+# Only task inputs trigger it; the result commit below does not retrigger it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tasks/current.json'
+      - 'tasks/run.mjs'
+      - '.github/workflows/muse-task.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: muse-task
+  cancel-in-progress: false
+
+jobs:
+  task:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - name: Run task
+        env:
+          SESSION_KEY: ${{ secrets.SESSION_KEY }}
+        run: node tasks/run.mjs
+      - name: Commit result and encrypted session
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tasks/result.json state.enc 2>/dev/null || true
+          [ -f tasks/screenshot.png ] && git add tasks/screenshot.png || true
+          if git diff --cached --quiet; then
+            echo "No result change"
+          else
+            git commit -m "muse-task result"
+            git push
+          fi
